@@ -128,7 +128,10 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
     if (topicFilter !== 'All') result = result.filter((p) => p.topics.includes(topicFilter))
     if (titleQuery.trim()) {
       const q = titleQuery.trim().toLowerCase()
-      result = result.filter((p) => p.title.toLowerCase().includes(q))
+      result = result.filter((p) =>
+        p.title.toLowerCase().includes(q) ||
+        p.trick_note?.toLowerCase().includes(q)
+      )
     }
     return sortProblems(result, sortKey)
   }, [problems, diffFilter, topicFilter, titleQuery, sortKey])
@@ -301,7 +304,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
           type="text"
           value={titleQuery}
           onChange={(e) => applyTitleQuery(e.target.value)}
-          placeholder="Search by title…"
+          placeholder="Search by title or trick note…"
           className="flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
             placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-200
             transition-all duration-200 ease-out"
