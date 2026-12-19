@@ -3,7 +3,8 @@
 import { useRef, useState } from 'react'
 import { useFormStatus } from 'react-dom'
 import { createProblemAction, updateProblemAction } from '@/lib/actions/problems'
-import type { Problem } from '@/types'
+import { PillTabs, type PillTabOption } from '@/components/ui/pill-tabs'
+import type { Difficulty, Problem } from '@/types'
 
 const primaryButtonClass = `px-4 py-2 rounded-lg text-sm font-medium text-sky-950
   bg-sky-300 hover:bg-sky-200
@@ -22,26 +23,35 @@ function SaveButton() {
 
 function SolvedButtons({ onSubmit }: { onSubmit: (formData: FormData, usedHint: boolean) => Promise<void> }) {
   const { pending } = useFormStatus()
+  const [usedHint, setUsedHint] = useState<boolean | null>(null)
+
+  function submitWith(hint: boolean) {
+    return (formData: FormData) => {
+      setUsedHint(hint)
+      return onSubmit(formData, hint)
+    }
+  }
+
   return (
     <>
       <button
         type="submit"
         disabled={pending}
-        formAction={(formData) => onSubmit(formData, true)}
+        formAction={submitWith(true)}
         className="px-4 py-2 rounded-lg text-sm font-medium text-amber-700
-          bg-amber-50 hover:bg-amber-100 border border-amber-200
+          bg-amber-100 hover:bg-amber-200 border border-amber-200
           disabled:opacity-50 disabled:cursor-not-allowed
           transition-all duration-200 active:scale-[0.97] cursor-pointer"
       >
-        Solved with hint
+        {pending && usedHint === true ? 'Saving…' : 'Solved with Hint'}
       </button>
       <button
         type="submit"
         disabled={pending}
-        formAction={(formData) => onSubmit(formData, false)}
+        formAction={submitWith(false)}
         className={primaryButtonClass}
       >
-        {pending ? 'Saving…' : 'Solved'}
+        {pending && usedHint === false ? 'Saving…' : 'Solved'}
       </button>
     </>
   )
@@ -80,17 +90,15 @@ export const TOPICS = [
   'Math & Geometry',
 ] as const
 
-const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const
-
-const difficultyStyles: Record<string, { active: string; idle: string }> = {
-  Easy:   { active: 'bg-green-100 text-green-700 border-green-300', idle: 'bg-white text-slate-500 border-slate-200 hover:border-green-200 hover:text-green-600' },
-  Medium: { active: 'bg-amber-100 text-amber-700 border-amber-300', idle: 'bg-white text-slate-500 border-slate-200 hover:border-amber-200 hover:text-amber-600' },
-  Hard:   { active: 'bg-red-100 text-red-700 border-red-300',       idle: 'bg-white text-slate-500 border-slate-200 hover:border-red-200 hover:text-red-600' },
-}
+const DIFFICULTY_OPTIONS: PillTabOption<Difficulty>[] = [
+  { label: 'Easy',   value: 'Easy',   indicatorClassName: 'bg-green-100 border border-green-300', activeClassName: 'text-green-700', inactiveClassName: 'text-slate-500 hover:text-green-600' },
+  { label: 'Medium', value: 'Medium', indicatorClassName: 'bg-amber-100 border border-amber-300', activeClassName: 'text-amber-700', inactiveClassName: 'text-slate-500 hover:text-amber-600' },
+  { label: 'Hard',   value: 'Hard',   indicatorClassName: 'bg-red-100 border border-red-300',     activeClassName: 'text-red-700',   inactiveClassName: 'text-slate-500 hover:text-red-600' },
+]
 
 export default function ProblemForm({ problem, onClose }: Props) {
   const [selectedTopics, setSelectedTopics] = useState<string[]>(problem?.topics ?? [])
-  const [difficulty, setDifficulty] = useState<string>(problem?.difficulty ?? 'Medium')
+  const [difficulty, setDifficulty] = useState<Difficulty>(problem?.difficulty ?? 'Medium')
   const submittingRef = useRef(false)
 
   function toggleTopic(topic: string) {
@@ -130,19 +138,13 @@ export default function ProblemForm({ problem, onClose }: Props) {
         <div>
           <span className={labelClass}>Difficulty *</span>
           <input type="hidden" name="difficulty" value={difficulty} />
-          <div className="flex gap-1.5 p-1.5 rounded-lg bg-slate-50 border border-slate-200">
-            {DIFFICULTIES.map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setDifficulty(d)}
-                className={`flex-1 py-1.5 rounded-md text-xs font-semibold border transition-all duration-150 active:scale-[0.97] cursor-pointer
-                  ${difficulty === d ? difficultyStyles[d].active : difficultyStyles[d].idle}`}
-              >
-                {d}
-              </button>
-            ))}
-          </div>
+          <PillTabs
+            options={DIFFICULTY_OPTIONS}
+            value={difficulty}
+            onChange={setDifficulty}
+            className="gap-1.5 p-1.5 bg-slate-50 border-slate-200"
+            buttonClassName="flex-1 px-0 font-semibold border border-transparent"
+          />
         </div>
       </div>
 

@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { HoldToConfirmButton } from '@/components/ui/hold-to-confirm-button'
+import { PillTabs } from '@/components/ui/pill-tabs'
 import ProblemForm from './ProblemForm'
 import { deleteProblemAction } from '@/lib/actions/problems'
 import { markAsReviewed } from '@/lib/actions/reviews'
@@ -215,21 +216,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
       {/* Unified toolbar */}
       <div className="flex items-center gap-2 flex-wrap">
         {/* Difficulty pills */}
-        <div className="flex gap-1 p-1 rounded-lg bg-black/[0.04] border border-black/[0.06]">
-          {DIFFICULTY_FILTERS.map(({ label, value }) => (
-            <button
-              key={value}
-              onClick={() => applyFilter(value)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all duration-200 active:scale-[0.97] cursor-pointer
-                ${diffFilter === value
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-                }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <PillTabs options={DIFFICULTY_FILTERS} value={diffFilter} onChange={applyFilter} />
 
         {/* Divider */}
         <div className="h-5 w-px bg-slate-200 shrink-0" />
