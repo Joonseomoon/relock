@@ -43,7 +43,7 @@ export default function ReviewCard({ problems }: { problems: Problem[] }) {
   }
 
   return (
-    <div className="glass rounded-xl p-6">
+    <div className="glass rounded-xl p-4 sm:p-6">
       <div className="flex items-center justify-between mb-5">
         <h2 className="text-base font-semibold text-slate-900">Today&apos;s Review</h2>
         {selected && (
@@ -148,7 +148,7 @@ export default function ReviewCard({ problems }: { problems: Problem[] }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 pt-1 flex-wrap">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 pt-1 sm:flex-wrap [&>button]:py-2.5 sm:[&>button]:py-2">
             <button
               onClick={() => handleMarkReviewed(false)}
               disabled={isPending}

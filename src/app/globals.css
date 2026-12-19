@@ -33,6 +33,7 @@
 
   html {
     @apply scroll-smooth;
+    scrollbar-gutter: stable;
   }
 
   body {
@@ -87,4 +88,12 @@
   }
 
   .text-balance { text-wrap: balance; }
+}
+
+/* iOS Safari zooms the page when focusing a field with text smaller than 16px. */
+@media (max-width: 1023px) {
+  input,
+  textarea {
+    font-size: 16px !important;
+  }
 }

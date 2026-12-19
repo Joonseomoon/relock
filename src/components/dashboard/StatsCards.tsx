@@ -2,22 +2,26 @@ import type { DashboardStats } from '@/types'
 
 interface StatCardProps {
   label: string
+  shortLabel: string
   value: number
   unit: string
   icon: React.ReactNode
   accent?: string
 }
 
-function StatCard({ label, value, unit, icon, accent = 'text-slate-400' }: StatCardProps) {
+function StatCard({ label, shortLabel, value, unit, icon, accent = 'text-slate-400' }: StatCardProps) {
   return (
-    <div className="glass rounded-xl p-5 flex flex-col gap-3">
+    <div className="glass rounded-xl p-3 sm:p-5 flex flex-col gap-2 sm:gap-3">
       <div className="flex items-center justify-between">
-        <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">{label}</p>
+        <p className="text-[11px] sm:text-xs font-medium text-slate-500 uppercase tracking-wider">
+          <span className="sm:hidden">{shortLabel}</span>
+          <span className="hidden sm:inline">{label}</span>
+        </p>
         <span className={`${accent}`}>{icon}</span>
       </div>
       <div>
-        <p className="text-4xl font-bold text-slate-900 leading-none">{value}</p>
-        <p className="text-xs text-slate-400 mt-1.5">{unit}</p>
+        <p className="text-2xl sm:text-4xl font-bold text-slate-900 leading-none">{value}</p>
+        <p className="hidden sm:block text-xs text-slate-400 mt-1.5">{unit}</p>
       </div>
     </div>
   )
@@ -25,9 +29,10 @@ function StatCard({ label, value, unit, icon, accent = 'text-slate-400' }: StatC
 
 export default function StatsCards({ stats }: { stats: DashboardStats }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div className="grid grid-cols-3 gap-2 sm:gap-4">
       <StatCard
         label="Streak"
+        shortLabel="Streak"
         value={stats.streak}
         unit="consecutive days"
         accent="text-orange-500"
@@ -39,6 +44,7 @@ export default function StatsCards({ stats }: { stats: DashboardStats }) {
       />
       <StatCard
         label="Total Problems"
+        shortLabel="Total"
         value={stats.totalProblems}
         unit="problems saved"
         accent="text-sky-400"
@@ -50,6 +56,7 @@ export default function StatsCards({ stats }: { stats: DashboardStats }) {
       />
       <StatCard
         label="Reviewed Today"
+        shortLabel="Today"
         value={stats.reviewedToday}
         unit="problems reviewed"
         accent="text-green-500"

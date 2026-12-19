@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useSyncExternalStore, useTransition, useMemo } from 'react'
+import { useRef, useState, useSyncExternalStore, useTransition, useMemo } from 'react'
+import { toast } from 'sonner'
 
 const localStorageListeners = new Map<string, Set<() => void>>()
 
@@ -11,10 +12,19 @@ function subscribeToLocalStorage(key: string, callback: () => void) {
   return () => set.delete(callback)
 }
 
+// Reuse the parsed value while the raw string is unchanged so useSyncExternalStore sees a stable reference for arrays.
+const snapshotCache = new Map<string, { raw: string; value: unknown }>()
+
 function readLocalStorage<T>(key: string, initial: T): T {
   try {
     const stored = localStorage.getItem(key)
-    if (stored !== null) return JSON.parse(stored) as T
+    if (stored !== null) {
+      const cached = snapshotCache.get(key)
+      if (cached?.raw === stored) return cached.value as T
+      const value = JSON.parse(stored) as T
+      snapshotCache.set(key, { raw: stored, value })
+      return value
+    }
   } catch {}
   return initial
 }
@@ -42,9 +52,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { HoldToConfirmButton } from '@/components/ui/hold-to-confirm-button'
+import { PillTabs } from '@/components/ui/pill-tabs'
 import ProblemForm from './ProblemForm'
 import { deleteProblemAction } from '@/lib/actions/problems'
-import { markAsReviewed } from '@/lib/actions/reviews'
+import { markAsReviewed, undoReview } from '@/lib/actions/reviews'
+import ProblemCard from './ProblemCard'
+import ProblemRowActions from './ProblemRowActions'
 import type { Difficulty, Problem } from '@/types'
 
 const PAGE_SIZE = 20
@@ -85,6 +100,10 @@ const SORT_OPTIONS: { label: string; value: SortKey }[] = [
 
 const DIFFICULTY_ORDER: Record<Difficulty, number> = { Easy: 0, Medium: 1, Hard: 2 }
 
+const NO_TOPICS: string[] = []
+
+const ALL_TOPICS = '__all__'
+
 function sortProblems(problems: Problem[], key: SortKey): Problem[] {
   return [...problems].sort((a, b) => {
     switch (key) {
@@ -102,18 +121,23 @@ function sortProblems(problems: Problem[], key: SortKey): Problem[] {
 
 export default function ProblemTable({ problems }: { problems: Problem[] }) {
   const [diffFilter, setDiffFilter] = useLocalStorage<Difficulty | 'All'>('relock:diff', 'All')
-  const [topicFilter, setTopicFilter] = useLocalStorage<string>('relock:topic', 'All')
+  const [topicFilter, setTopicFilter] = useLocalStorage<string[]>('relock:topics', NO_TOPICS)
   // Search query is intentionally NOT persisted — it resets on reload and page navigation.
   const [titleQuery, setTitleQuery] = useState('')
   const [sortKey, setSortKey] = useLocalStorage<SortKey>('relock:sort', 'title_asc')
   const [hideTopics, setHideTopics] = useLocalStorage<boolean>('relock:hideTopics', false)
   const [hideTrickNotes, setHideTrickNotes] = useLocalStorage<boolean>('relock:hideTrickNotes', false)
   const [page, setPage] = useState(1)
+  // Targets persist after close so dialog content stays rendered through the exit animation.
   const [editTarget, setEditTarget] = useState<Problem | null>(null)
+  const [editOpen, setEditOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Problem | null>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   const [isDeleting, startTransition] = useTransition()
-  const [reviewingId, setReviewingId] = useState<string | null>(null)
+  const [reviewing, setReviewing] = useState<{ id: string; usedHint: boolean } | null>(null)
+  const [flash, setFlash] = useState<{ id: string; usedHint: boolean; phase: 'on' | 'off' } | null>(null)
+  const flashTimers = useRef<ReturnType<typeof setTimeout>[]>([])
   const [, startReviewTransition] = useTransition()
 
   const allTopics = useMemo(() => {
@@ -125,7 +149,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
   const processed = useMemo(() => {
     let result = problems
     if (diffFilter !== 'All') result = result.filter((p) => p.difficulty === diffFilter)
-    if (topicFilter !== 'All') result = result.filter((p) => p.topics.includes(topicFilter))
+    if (topicFilter.length > 0) result = result.filter((p) => topicFilter.some((t) => p.topics.includes(t)))
     if (titleQuery.trim()) {
       const q = titleQuery.trim().toLowerCase()
       result = result.filter((p) =>
@@ -144,9 +168,21 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
     setPage(1)
   }
 
-  function applyTopicFilter(topic: string) {
-    setTopicFilter(topic)
+  function applyTopicFilter(topics: string[]) {
+    setTopicFilter(topics)
     setPage(1)
+  }
+
+  // "All Topics" is a sentinel item: checked when nothing is selected, and picking it clears the selection.
+  function handleTopicSelect(next: string[]) {
+    if (topicFilter.length > 0 && next.includes(ALL_TOPICS)) applyTopicFilter([])
+    else applyTopicFilter(next.filter((t) => t !== ALL_TOPICS))
+  }
+
+  function toggleTopic(topic: string) {
+    applyTopicFilter(
+      topicFilter.includes(topic) ? topicFilter.filter((t) => t !== topic) : [...topicFilter, topic]
+    )
   }
 
   function applyTitleQuery(query: string) {
@@ -159,14 +195,42 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
     setPage(1)
   }
 
-  function quickReview(problemId: string, usedHint: boolean) {
-    if (reviewingId) return
-    setReviewingId(problemId)
+  // 'on' tints the row quickly; 'off' removes the tint with a slower transition so it fades out.
+  function flashRow(id: string, usedHint: boolean) {
+    flashTimers.current.forEach(clearTimeout)
+    setFlash({ id, usedHint, phase: 'on' })
+    flashTimers.current = [
+      setTimeout(() => setFlash({ id, usedHint, phase: 'off' }), 600),
+      setTimeout(() => setFlash(null), 1300),
+    ]
+  }
+
+  function quickReview(problem: Problem, usedHint: boolean) {
+    if (reviewing) return
+    setReviewing({ id: problem.id, usedHint })
     startReviewTransition(async () => {
       try {
-        await markAsReviewed(problemId, usedHint)
+        const { logId, previousLastSolvedAt } = await markAsReviewed(problem.id, usedHint)
+        flashRow(problem.id, usedHint)
+        const solves = problem.solve_count + 1
+        toast(`Logged review · ${problem.title}`, {
+          description: `${solves} solve${solves !== 1 ? 's' : ''}${usedHint ? ' · used a hint' : ''}`,
+          action: {
+            label: 'Undo',
+            onClick: async () => {
+              try {
+                await undoReview(problem.id, logId, usedHint, previousLastSolvedAt)
+                toast(`Review undone · ${problem.title}`)
+              } catch {
+                toast.error('Couldn’t undo that review')
+              }
+            },
+          },
+        })
+      } catch {
+        toast.error(`Couldn’t log review for ${problem.title}`)
       } finally {
-        setReviewingId(null)
+        setReviewing(null)
       }
     })
   }
@@ -176,8 +240,32 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
     const id = deleteTarget.id
     startTransition(async () => {
       await deleteProblemAction(id)
-      setDeleteTarget(null)
+      setDeleteOpen(false)
     })
+  }
+
+  function goToPage(next: number) {
+    setPage(next)
+    window.scrollTo({ top: 0 })
+  }
+
+  function renderActions(problem: Problem) {
+    return (
+      <ProblemRowActions
+        title={problem.title}
+        pending={reviewing?.id === problem.id ? (reviewing.usedHint ? 'hint' : 'plain') : null}
+        disabled={reviewing !== null}
+        onReview={(usedHint) => quickReview(problem, usedHint)}
+        onEdit={() => { setEditTarget(problem); setEditOpen(true) }}
+        onDelete={() => { setDeleteTarget(problem); setDeleteOpen(true) }}
+      />
+    )
+  }
+
+  function flashClass(id: string, restingClass: string) {
+    if (flash?.id !== id) return `duration-150 ${restingClass}`
+    if (flash.phase === 'off') return `duration-700 ${restingClass}`
+    return `duration-150 ${flash.usedHint ? 'bg-amber-50' : 'bg-green-50'}`
   }
 
   return (
@@ -185,75 +273,74 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
       {/* Unified toolbar */}
       <div className="flex items-center gap-2 flex-wrap">
         {/* Difficulty pills */}
-        <div className="flex gap-1 p-1 rounded-lg bg-black/[0.04] border border-black/[0.06]">
-          {DIFFICULTY_FILTERS.map(({ label, value }) => (
-            <button
-              key={value}
-              onClick={() => applyFilter(value)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all duration-200 active:scale-[0.97] cursor-pointer
-                ${diffFilter === value
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-800'
-                }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <PillTabs
+          options={DIFFICULTY_FILTERS}
+          value={diffFilter}
+          onChange={applyFilter}
+          className="w-full sm:w-auto"
+          buttonClassName="flex-1 sm:flex-none py-2 sm:py-1.5"
+        />
 
         {/* Divider */}
-        <div className="h-5 w-px bg-slate-200 shrink-0" />
+        <div className="hidden lg:block h-5 w-px bg-slate-200 shrink-0" />
 
         {/* Topic filter */}
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Topic</span>
-          <select
-            value={topicFilter}
-            onChange={(e) => applyTopicFilter(e.target.value)}
-            className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
-              focus:outline-none focus:ring-2 focus:ring-sky-200 cursor-pointer
-              appearance-none pr-6 bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2394a3b8%22%20stroke-width%3D%222%22%3E%3Cpath%20d%3D%22M6%209l6%206%206-6%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_8px_center]"
+        <div className="flex w-[calc(50%-4px)] sm:w-auto items-center gap-1.5">
+          <span className="hidden sm:inline text-[11px] font-medium text-slate-400 uppercase tracking-wide">Topic</span>
+          <Select
+            multiple
+            value={topicFilter.length > 0 ? topicFilter : [ALL_TOPICS]}
+            onValueChange={handleTopicSelect}
           >
-            <option value="All">All Topics</option>
-            {allTopics.map((t) => (
-              <option key={t} value={t}>{t}</option>
-            ))}
-          </select>
+            <SelectTrigger aria-label="Filter by topic" className="w-full min-w-0 sm:w-44 py-2 sm:py-1.5">
+              <SelectValue>
+                {(value: string[]) =>
+                  value.includes(ALL_TOPICS) ? 'All Topics' : value.length === 1 ? value[0] : `${value.length} topics`
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_TOPICS} indicator="checkbox">All Topics</SelectItem>
+              <SelectSeparator />
+              {allTopics.map((t) => (
+                <SelectItem key={t} value={t} indicator="checkbox">{t}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Sort */}
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Sort</span>
-          <select
-            value={sortKey}
-            onChange={(e) => applySort(e.target.value as SortKey)}
-            className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
-              focus:outline-none focus:ring-2 focus:ring-sky-200 cursor-pointer
-              appearance-none pr-6 bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2394a3b8%22%20stroke-width%3D%222%22%3E%3Cpath%20d%3D%22M6%209l6%206%206-6%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_8px_center]"
-          >
-            {SORT_OPTIONS.map(({ label, value }) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
+        <div className="flex w-[calc(50%-4px)] sm:w-auto items-center gap-1.5">
+          <span className="hidden sm:inline text-[11px] font-medium text-slate-400 uppercase tracking-wide">Sort</span>
+          <Select items={SORT_OPTIONS} value={sortKey} onValueChange={(v) => v && applySort(v)}>
+            <SelectTrigger aria-label="Sort problems" className="w-full min-w-0 sm:w-44 py-2 sm:py-1.5">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SORT_OPTIONS.map(({ label, value }) => (
+                <SelectItem key={value} value={value}>{label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Spacer */}
-        <div className="flex-1" />
+        <div className="hidden lg:block flex-1" />
 
         {/* Result count */}
-        <span className="text-xs text-slate-400">
+        <span className="mr-auto lg:mr-0 text-xs text-slate-400">
           {processed.length} result{processed.length !== 1 ? 's' : ''}
         </span>
 
         {/* Divider */}
-        <div className="h-5 w-px bg-slate-200 shrink-0" />
+        <div className="hidden lg:block h-5 w-px bg-slate-200 shrink-0" />
 
         {/* Toggle: topics */}
         <button
           onClick={() => setHideTopics((v) => !v)}
           title={hideTopics ? 'Show topics' : 'Hide topics'}
           aria-label={hideTopics ? 'Show topics' : 'Hide topics'}
-          className={`p-1.5 rounded-lg border transition-all duration-200 active:scale-[0.97] cursor-pointer
+          className={`p-2.5 sm:p-1.5 rounded-lg border transition-all duration-200 active:scale-[0.97] cursor-pointer
             ${hideTopics
               ? 'border-slate-200 text-slate-300 bg-slate-50'
               : 'border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50 bg-white/80'
@@ -270,7 +357,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
           onClick={() => setHideTrickNotes((v) => !v)}
           title={hideTrickNotes ? 'Show trick notes' : 'Hide trick notes'}
           aria-label={hideTrickNotes ? 'Show trick notes' : 'Hide trick notes'}
-          className={`p-1.5 rounded-lg border transition-all duration-200 active:scale-[0.97] cursor-pointer
+          className={`p-2.5 sm:p-1.5 rounded-lg border transition-all duration-200 active:scale-[0.97] cursor-pointer
             ${hideTrickNotes
               ? 'border-slate-200 text-slate-300 bg-slate-50'
               : 'border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50 bg-white/80'
@@ -284,7 +371,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
         {/* Add Problem */}
         <button
           onClick={() => setAddOpen(true)}
-          className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-sky-950
+          className="px-3.5 py-2.5 sm:py-1.5 rounded-lg text-xs font-medium text-sky-950
             bg-sky-300 hover:bg-sky-200
             transition-all duration-200 active:scale-[0.97] cursor-pointer
             shadow-[0_2px_12px_rgba(125,211,252,0.55)]
@@ -305,13 +392,13 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
           value={titleQuery}
           onChange={(e) => applyTitleQuery(e.target.value)}
           placeholder="Search by title or trick note…"
-          className="flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
+          className="min-w-0 flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
             placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-200
             transition-all duration-200 ease-out"
         />
 
         {totalPages > 1 && (
-          <div className="flex items-center gap-1">
+          <div className="hidden lg:flex items-center gap-1">
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page === 1}
@@ -360,8 +447,53 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
         )}
       </div>
 
-      {/* Table */}
-      <div className="glass-strong rounded-xl overflow-hidden">
+      {/* Cards (below lg) */}
+      <div className="lg:hidden space-y-3">
+        {paginated.length === 0 ? (
+          <p className="glass-strong rounded-xl px-4 py-12 text-center text-sm text-slate-400">
+            {problems.length === 0 ? 'No problems yet — add your first one' : 'No problems match this filter'}
+          </p>
+        ) : (
+          <ul className="grid gap-3 md:grid-cols-2">
+            {paginated.map((problem) => (
+              <ProblemCard
+                key={problem.id}
+                problem={problem}
+                difficultyClassName={difficultyStyles[problem.difficulty]}
+                flashClassName={flashClass(problem.id, 'bg-white/85')}
+                activeTopics={topicFilter}
+                hideTopics={hideTopics}
+                hideTrickNotes={hideTrickNotes}
+                onToggleTopic={toggleTopic}
+                actions={renderActions(problem)}
+              />
+            ))}
+          </ul>
+        )}
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between">
+            <button
+              onClick={() => goToPage(page - 1)}
+              disabled={page === 1}
+              className="px-4 py-2.5 rounded-lg text-xs font-medium border border-slate-200 bg-white/80 text-slate-600 disabled:opacity-30"
+            >
+              ← Prev
+            </button>
+            <span className="text-xs text-slate-400">Page {page} of {totalPages}</span>
+            <button
+              onClick={() => goToPage(page + 1)}
+              disabled={page === totalPages}
+              className="px-4 py-2.5 rounded-lg text-xs font-medium border border-slate-200 bg-white/80 text-slate-600 disabled:opacity-30"
+            >
+              Next →
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Table (lg and up) */}
+      <div className="hidden lg:block glass-strong rounded-xl overflow-hidden">
         <div>
           <table className="w-full table-fixed text-sm">
             <colgroup>
@@ -371,7 +503,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
               {!hideTrickNotes && <col />}
               <col className="w-[88px]" />
               <col className="w-[108px]" />
-              <col className="w-[148px]" />
+              <col className="w-[212px]" />
             </colgroup>
             <thead>
               <tr className="border-b border-slate-200/60">
@@ -406,7 +538,12 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                 paginated.map((problem, i) => (
                   <tr
                     key={problem.id}
-                    className={`group hover:bg-slate-50/70 transition-colors duration-150
+                    className={`group transition-colors
+                      ${flash?.id === problem.id
+                        ? flash.phase === 'on'
+                          ? `duration-150 ${flash.usedHint ? 'bg-amber-50' : 'bg-green-50'}`
+                          : 'duration-700'
+                        : 'duration-150 hover:bg-slate-50/70'}
                       ${i < paginated.length - 1 ? 'border-b border-slate-100/80' : ''}`}
                   >
                     <td className="px-4 py-3 break-words">
@@ -436,9 +573,9 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                           {problem.topics.map((t) => (
                             <button
                               key={t}
-                              onClick={() => applyTopicFilter(topicFilter === t ? 'All' : t)}
+                              onClick={() => toggleTopic(t)}
                               className={`text-xs px-2 py-0.5 rounded-full border whitespace-nowrap transition-all duration-150 active:scale-[0.97] cursor-pointer
-                                ${topicFilter === t
+                                ${topicFilter.includes(t)
                                   ? 'bg-sky-100 text-sky-700 border-sky-300'
                                   : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-sky-50 hover:text-sky-600 hover:border-sky-200'
                                 }`}
@@ -477,56 +614,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                     </td>
 
                     <td className="px-4 py-3">
-                      <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
-                        <button
-                          onClick={() => quickReview(problem.id, false)}
-                          disabled={reviewingId === problem.id}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-green-600 hover:bg-green-50 disabled:opacity-40 transition-all duration-150 active:scale-[0.97] cursor-pointer"
-                          title="Mark reviewed"
-                          aria-label={`Mark ${problem.title} as reviewed`}
-                        >
-                          {reviewingId === problem.id ? (
-                            <svg className="w-3.5 h-3.5 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
-                            </svg>
-                          ) : (
-                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                          )}
-                        </button>
-                        <button
-                          onClick={() => quickReview(problem.id, true)}
-                          disabled={reviewingId === problem.id}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40 transition-all duration-150 active:scale-[0.97] cursor-pointer"
-                          title="Mark reviewed (used hint)"
-                          aria-label={`Mark ${problem.title} as reviewed with a hint`}
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 18v-5.25m0 0a6.01 6.01 0 001.5-.189m-1.5.189a6.01 6.01 0 01-1.5-.189m3.75 7.478a12.06 12.06 0 01-4.5 0m3.75 2.383a14.406 14.406 0 01-3 0M14.25 18v-.192c0-.983.658-1.823 1.508-2.316a7.5 7.5 0 10-7.517 0c.85.493 1.509 1.333 1.509 2.316V18" />
-                          </svg>
-                        </button>
-                        <button
-                          onClick={() => setEditTarget(problem)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-all duration-150 active:scale-[0.97] cursor-pointer"
-                          title="Edit"
-                          aria-label={`Edit ${problem.title}`}
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                          </svg>
-                        </button>
-                        <button
-                          onClick={() => setDeleteTarget(problem)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-all duration-150 active:scale-[0.97] cursor-pointer"
-                          title="Delete"
-                          aria-label={`Delete ${problem.title}`}
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
-                        </button>
-                      </div>
+                      {renderActions(problem)}
                     </td>
                   </tr>
                 ))
@@ -538,59 +626,74 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
 
       {/* Add dialog */}
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent className="bg-white border-slate-200 text-slate-900 sm:max-w-2xl lg:max-w-4xl">
+        <DialogContent className="sm:max-w-2xl lg:max-w-4xl">
           <DialogHeader>
-            <DialogTitle className="text-slate-900">Add Problem</DialogTitle>
+            <DialogTitle>Add Problem</DialogTitle>
           </DialogHeader>
           <ProblemForm onClose={() => setAddOpen(false)} />
         </DialogContent>
       </Dialog>
 
       {/* Edit dialog */}
-      <Dialog open={!!editTarget} onOpenChange={(open) => !open && setEditTarget(null)}>
-        <DialogContent className="bg-white border-slate-200 text-slate-900 sm:max-w-2xl lg:max-w-4xl">
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className="sm:max-w-2xl lg:max-w-4xl">
           <DialogHeader>
-            <DialogTitle className="text-slate-900">Edit Problem</DialogTitle>
+            <DialogTitle>Edit Problem</DialogTitle>
           </DialogHeader>
           {editTarget && (
-            <ProblemForm problem={editTarget} onClose={() => setEditTarget(null)} />
+            <ProblemForm key={editTarget.id} problem={editTarget} onClose={() => setEditOpen(false)} />
           )}
         </DialogContent>
       </Dialog>
 
       {/* Delete confirmation */}
-      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent className="bg-white border-slate-200 text-slate-900">
-          <DialogHeader>
-            <DialogTitle className="text-slate-900">Delete problem?</DialogTitle>
-            <DialogDescription>
-              {deleteTarget && (
-                <>This will permanently delete <span className="font-medium text-slate-700">{deleteTarget.title}</span> and its review history. This can&apos;t be undone.</>
-              )}
-            </DialogDescription>
-          </DialogHeader>
+      <Dialog open={deleteOpen} onOpenChange={(open) => !isDeleting && setDeleteOpen(open)}>
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <div className="flex gap-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 ring-1 ring-red-100">
+              <svg className="h-[18px] w-[18px] text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </div>
+            <DialogHeader className="pt-0.5">
+              <DialogTitle>Delete problem?</DialogTitle>
+              <DialogDescription>
+                {deleteTarget && (
+                  <>
+                    <span className="font-medium text-slate-700">{deleteTarget.title}</span> and its review history
+                    {' '}({deleteTarget.solve_count} solve{deleteTarget.solve_count !== 1 ? 's' : ''}
+                    {deleteTarget.hint_count > 0 && `, ${deleteTarget.hint_count} hint${deleteTarget.hint_count !== 1 ? 's' : ''}`})
+                    {' '}will be permanently deleted. This can&apos;t be undone.
+                  </>
+                )}
+              </DialogDescription>
+            </DialogHeader>
+          </div>
           <DialogFooter>
             <button
               type="button"
-              onClick={() => setDeleteTarget(null)}
+              onClick={() => setDeleteOpen(false)}
+              disabled={isDeleting}
               className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600
                 hover:text-slate-900 hover:bg-slate-100
                 border border-slate-200
+                disabled:opacity-50 disabled:cursor-not-allowed
                 transition-all duration-200 active:scale-[0.97] cursor-pointer"
             >
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={confirmDelete}
-              disabled={isDeleting}
-              className="px-4 py-2 rounded-lg text-sm font-medium text-white
-                bg-red-600 hover:bg-red-700
-                disabled:opacity-50 disabled:cursor-not-allowed
-                transition-all duration-200 active:scale-[0.97] cursor-pointer"
+            <HoldToConfirmButton
+              onConfirm={confirmDelete}
+              pending={isDeleting}
+              pendingLabel="Deleting…"
+              className="min-w-[132px] px-4 py-2 rounded-lg text-sm font-medium text-white
+                bg-red-600 hover:bg-red-600/90
+                outline-none focus-visible:ring-2 focus-visible:ring-red-300 focus-visible:ring-offset-2
+                disabled:cursor-not-allowed transition-colors duration-200 cursor-pointer"
+              fillClassName="bg-red-800"
             >
-              {isDeleting ? 'Deleting…' : 'Delete'}
-            </button>
+              Hold to delete
+            </HoldToConfirmButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>

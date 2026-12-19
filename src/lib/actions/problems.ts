@@ -3,6 +3,8 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createProblem, updateProblem, deleteProblem } from '@/lib/db/problems'
+import { insertReviewLog } from '@/lib/db/reviews'
+import { getToday } from '@/lib/today'
 import type { Difficulty } from '@/types'
 
 function parseFormData(formData: FormData) {
@@ -12,17 +14,23 @@ function parseFormData(formData: FormData) {
     difficulty: formData.get('difficulty') as Difficulty,
     topics: (formData.getAll('topics') as string[]).filter(Boolean),
     trick_note: (formData.get('trick_note') as string) || null,
-    solve_count: parseInt(formData.get('solve_count') as string, 10) || 1,
-    hint_count: parseInt(formData.get('hint_count') as string, 10) || 0,
-    last_solved_at: (formData.get('last_solved_at') as string) || null,
   }
 }
 
-export async function createProblemAction(formData: FormData) {
+export async function createProblemAction(formData: FormData, usedHint: boolean) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Unauthenticated')
-  await createProblem(supabase, { ...parseFormData(formData), user_id: user.id })
+  const today = await getToday()
+  const id = await createProblem(supabase, {
+    ...parseFormData(formData),
+    user_id: user.id,
+    solve_count: 1,
+    hint_count: usedHint ? 1 : 0,
+    last_solved_at: today,
+  })
+  await insertReviewLog(supabase, id, user.id, usedHint, today)
+  revalidatePath('/')
   revalidatePath('/problems')
 }
 
