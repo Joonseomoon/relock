@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import SignOutButton from '@/components/auth/SignOutButton'
+import { Toaster } from '@/components/ui/sonner'
 
 export default async function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -45,6 +46,7 @@ export default async function ProtectedLayout({ children }: { children: React.Re
       <main className="max-w-5xl mx-auto w-full px-4 pt-24 pb-12">
         {children}
       </main>
+      <Toaster />
     </div>
   )
 }

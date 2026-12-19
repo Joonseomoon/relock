@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useSyncExternalStore, useTransition, useMemo } from 'react'
+import { useRef, useState, useSyncExternalStore, useTransition, useMemo } from 'react'
+import { toast } from 'sonner'
 
 const localStorageListeners = new Map<string, Set<() => void>>()
 
@@ -56,7 +57,8 @@ import { HoldToConfirmButton } from '@/components/ui/hold-to-confirm-button'
 import { PillTabs } from '@/components/ui/pill-tabs'
 import ProblemForm from './ProblemForm'
 import { deleteProblemAction } from '@/lib/actions/problems'
-import { markAsReviewed } from '@/lib/actions/reviews'
+import { markAsReviewed, undoReview } from '@/lib/actions/reviews'
+import ProblemRowActions from './ProblemRowActions'
 import type { Difficulty, Problem } from '@/types'
 
 const PAGE_SIZE = 20
@@ -132,7 +134,9 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
   const [deleteTarget, setDeleteTarget] = useState<Problem | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [isDeleting, startTransition] = useTransition()
-  const [reviewingId, setReviewingId] = useState<string | null>(null)
+  const [reviewing, setReviewing] = useState<{ id: string; usedHint: boolean } | null>(null)
+  const [flash, setFlash] = useState<{ id: string; usedHint: boolean; phase: 'on' | 'off' } | null>(null)
+  const flashTimers = useRef<ReturnType<typeof setTimeout>[]>([])
   const [, startReviewTransition] = useTransition()
 
   const allTopics = useMemo(() => {
@@ -190,14 +194,42 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
     setPage(1)
   }
 
-  function quickReview(problemId: string, usedHint: boolean) {
-    if (reviewingId) return
-    setReviewingId(problemId)
+  // 'on' tints the row quickly; 'off' removes the tint with a slower transition so it fades out.
+  function flashRow(id: string, usedHint: boolean) {
+    flashTimers.current.forEach(clearTimeout)
+    setFlash({ id, usedHint, phase: 'on' })
+    flashTimers.current = [
+      setTimeout(() => setFlash({ id, usedHint, phase: 'off' }), 600),
+      setTimeout(() => setFlash(null), 1300),
+    ]
+  }
+
+  function quickReview(problem: Problem, usedHint: boolean) {
+    if (reviewing) return
+    setReviewing({ id: problem.id, usedHint })
     startReviewTransition(async () => {
       try {
-        await markAsReviewed(problemId, usedHint)
+        const { logId, previousLastSolvedAt } = await markAsReviewed(problem.id, usedHint)
+        flashRow(problem.id, usedHint)
+        const solves = problem.solve_count + 1
+        toast(`Logged review · ${problem.title}`, {
+          description: `${solves} solve${solves !== 1 ? 's' : ''}${usedHint ? ' · used a hint' : ''}`,
+          action: {
+            label: 'Undo',
+            onClick: async () => {
+              try {
+                await undoReview(problem.id, logId, usedHint, previousLastSolvedAt)
+                toast(`Review undone · ${problem.title}`)
+              } catch {
+                toast.error('Couldn’t undo that review')
+              }
+            },
+          },
+        })
+      } catch {
+        toast.error(`Couldn’t log review for ${problem.title}`)
       } finally {
-        setReviewingId(null)
+        setReviewing(null)
       }
     })
   }
@@ -395,7 +427,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
               {!hideTrickNotes && <col />}
               <col className="w-[88px]" />
               <col className="w-[108px]" />
-              <col className="w-[148px]" />
+              <col className="w-[212px]" />
             </colgroup>
             <thead>
               <tr className="border-b border-slate-200/60">
@@ -430,7 +462,12 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                 paginated.map((problem, i) => (
                   <tr
                     key={problem.id}
-                    className={`group hover:bg-slate-50/70 transition-colors duration-150
+                    className={`group transition-colors
+                      ${flash?.id === problem.id
+                        ? flash.phase === 'on'
+                          ? `duration-150 ${flash.usedHint ? 'bg-amber-50' : 'bg-green-50'}`
+                          : 'duration-700'
+                        : 'duration-150 hover:bg-slate-50/70'}
                       ${i < paginated.length - 1 ? 'border-b border-slate-100/80' : ''}`}
                   >
                     <td className="px-4 py-3 break-words">
@@ -501,56 +538,14 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                     </td>
 
                     <td className="px-4 py-3">
-                      <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-150">
-                        <button
-                          onClick={() => quickReview(problem.id, false)}
-                          disabled={reviewingId === problem.id}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-green-600 hover:bg-green-50 disabled:opacity-40 transition-all duration-150 active:scale-[0.97] cursor-pointer"
-                          title="Mark reviewed"
-                          aria-label={`Mark ${problem.title} as reviewed`}
-                        >
-                          {reviewingId === problem.id ? (
-                            <svg className="w-3.5 h-3.5 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
-                            </svg>
-                          ) : (
-                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                              <path strokeLinecap="round" strokeLinejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                          )}
-                        </button>
-                        <button
-                          onClick={() => quickReview(problem.id, true)}
-                          disabled={reviewingId === problem.id}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 disabled:opacity-40 transition-all duration-150 active:scale-[0.97] cursor-pointer"
-                          title="Mark reviewed (used hint)"
-                          aria-label={`Mark ${problem.title} as reviewed with a hint`}
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 18v-5.25m0 0a6.01 6.01 0 001.5-.189m-1.5.189a6.01 6.01 0 01-1.5-.189m3.75 7.478a12.06 12.06 0 01-4.5 0m3.75 2.383a14.406 14.406 0 01-3 0M14.25 18v-.192c0-.983.658-1.823 1.508-2.316a7.5 7.5 0 10-7.517 0c.85.493 1.509 1.333 1.509 2.316V18" />
-                          </svg>
-                        </button>
-                        <button
-                          onClick={() => { setEditTarget(problem); setEditOpen(true) }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-all duration-150 active:scale-[0.97] cursor-pointer"
-                          title="Edit"
-                          aria-label={`Edit ${problem.title}`}
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                          </svg>
-                        </button>
-                        <button
-                          onClick={() => { setDeleteTarget(problem); setDeleteOpen(true) }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-all duration-150 active:scale-[0.97] cursor-pointer"
-                          title="Delete"
-                          aria-label={`Delete ${problem.title}`}
-                        >
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
-                        </button>
-                      </div>
+                      <ProblemRowActions
+                        title={problem.title}
+                        pending={reviewing?.id === problem.id ? (reviewing.usedHint ? 'hint' : 'plain') : null}
+                        disabled={reviewing !== null}
+                        onReview={(usedHint) => quickReview(problem, usedHint)}
+                        onEdit={() => { setEditTarget(problem); setEditOpen(true) }}
+                        onDelete={() => { setDeleteTarget(problem); setDeleteOpen(true) }}
+                      />
                     </td>
                   </tr>
                 ))
