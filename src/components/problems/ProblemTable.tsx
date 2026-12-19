@@ -52,6 +52,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { HoldToConfirmButton } from '@/components/ui/hold-to-confirm-button'
 import ProblemForm from './ProblemForm'
 import { deleteProblemAction } from '@/lib/actions/problems'
 import { markAsReviewed } from '@/lib/actions/reviews'
@@ -123,9 +124,12 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
   const [hideTopics, setHideTopics] = useLocalStorage<boolean>('relock:hideTopics', false)
   const [hideTrickNotes, setHideTrickNotes] = useLocalStorage<boolean>('relock:hideTrickNotes', false)
   const [page, setPage] = useState(1)
+  // Targets persist after close so dialog content stays rendered through the exit animation.
   const [editTarget, setEditTarget] = useState<Problem | null>(null)
+  const [editOpen, setEditOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Problem | null>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   const [isDeleting, startTransition] = useTransition()
   const [reviewingId, setReviewingId] = useState<string | null>(null)
   const [, startReviewTransition] = useTransition()
@@ -202,7 +206,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
     const id = deleteTarget.id
     startTransition(async () => {
       await deleteProblemAction(id)
-      setDeleteTarget(null)
+      setDeleteOpen(false)
     })
   }
 
@@ -540,7 +544,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                           </svg>
                         </button>
                         <button
-                          onClick={() => setEditTarget(problem)}
+                          onClick={() => { setEditTarget(problem); setEditOpen(true) }}
                           className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-all duration-150 active:scale-[0.97] cursor-pointer"
                           title="Edit"
                           aria-label={`Edit ${problem.title}`}
@@ -550,7 +554,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                           </svg>
                         </button>
                         <button
-                          onClick={() => setDeleteTarget(problem)}
+                          onClick={() => { setDeleteTarget(problem); setDeleteOpen(true) }}
                           className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-all duration-150 active:scale-[0.97] cursor-pointer"
                           title="Delete"
                           aria-label={`Delete ${problem.title}`}
@@ -571,59 +575,74 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
 
       {/* Add dialog */}
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent className="bg-white border-slate-200 text-slate-900 sm:max-w-2xl lg:max-w-4xl">
+        <DialogContent className="sm:max-w-2xl lg:max-w-4xl">
           <DialogHeader>
-            <DialogTitle className="text-slate-900">Add Problem</DialogTitle>
+            <DialogTitle>Add Problem</DialogTitle>
           </DialogHeader>
           <ProblemForm onClose={() => setAddOpen(false)} />
         </DialogContent>
       </Dialog>
 
       {/* Edit dialog */}
-      <Dialog open={!!editTarget} onOpenChange={(open) => !open && setEditTarget(null)}>
-        <DialogContent className="bg-white border-slate-200 text-slate-900 sm:max-w-2xl lg:max-w-4xl">
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent className="sm:max-w-2xl lg:max-w-4xl">
           <DialogHeader>
-            <DialogTitle className="text-slate-900">Edit Problem</DialogTitle>
+            <DialogTitle>Edit Problem</DialogTitle>
           </DialogHeader>
           {editTarget && (
-            <ProblemForm problem={editTarget} onClose={() => setEditTarget(null)} />
+            <ProblemForm key={editTarget.id} problem={editTarget} onClose={() => setEditOpen(false)} />
           )}
         </DialogContent>
       </Dialog>
 
       {/* Delete confirmation */}
-      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
-        <DialogContent className="bg-white border-slate-200 text-slate-900">
-          <DialogHeader>
-            <DialogTitle className="text-slate-900">Delete problem?</DialogTitle>
-            <DialogDescription>
-              {deleteTarget && (
-                <>This will permanently delete <span className="font-medium text-slate-700">{deleteTarget.title}</span> and its review history. This can&apos;t be undone.</>
-              )}
-            </DialogDescription>
-          </DialogHeader>
+      <Dialog open={deleteOpen} onOpenChange={(open) => !isDeleting && setDeleteOpen(open)}>
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <div className="flex gap-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 ring-1 ring-red-100">
+              <svg className="h-[18px] w-[18px] text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </div>
+            <DialogHeader className="pt-0.5">
+              <DialogTitle>Delete problem?</DialogTitle>
+              <DialogDescription>
+                {deleteTarget && (
+                  <>
+                    <span className="font-medium text-slate-700">{deleteTarget.title}</span> and its review history
+                    {' '}({deleteTarget.solve_count} solve{deleteTarget.solve_count !== 1 ? 's' : ''}
+                    {deleteTarget.hint_count > 0 && `, ${deleteTarget.hint_count} hint${deleteTarget.hint_count !== 1 ? 's' : ''}`})
+                    {' '}will be permanently deleted. This can&apos;t be undone.
+                  </>
+                )}
+              </DialogDescription>
+            </DialogHeader>
+          </div>
           <DialogFooter>
             <button
               type="button"
-              onClick={() => setDeleteTarget(null)}
+              onClick={() => setDeleteOpen(false)}
+              disabled={isDeleting}
               className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600
                 hover:text-slate-900 hover:bg-slate-100
                 border border-slate-200
+                disabled:opacity-50 disabled:cursor-not-allowed
                 transition-all duration-200 active:scale-[0.97] cursor-pointer"
             >
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={confirmDelete}
-              disabled={isDeleting}
-              className="px-4 py-2 rounded-lg text-sm font-medium text-white
-                bg-red-600 hover:bg-red-700
-                disabled:opacity-50 disabled:cursor-not-allowed
-                transition-all duration-200 active:scale-[0.97] cursor-pointer"
+            <HoldToConfirmButton
+              onConfirm={confirmDelete}
+              pending={isDeleting}
+              pendingLabel="Deleting…"
+              className="min-w-[132px] px-4 py-2 rounded-lg text-sm font-medium text-white
+                bg-red-600 hover:bg-red-600/90
+                outline-none focus-visible:ring-2 focus-visible:ring-red-300 focus-visible:ring-offset-2
+                disabled:cursor-not-allowed transition-colors duration-200 cursor-pointer"
+              fillClassName="bg-red-800"
             >
-              {isDeleting ? 'Deleting…' : 'Delete'}
-            </button>
+              Hold to delete
+            </HoldToConfirmButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
