@@ -11,10 +11,19 @@ function subscribeToLocalStorage(key: string, callback: () => void) {
   return () => set.delete(callback)
 }
 
+// Reuse the parsed value while the raw string is unchanged so useSyncExternalStore sees a stable reference for arrays.
+const snapshotCache = new Map<string, { raw: string; value: unknown }>()
+
 function readLocalStorage<T>(key: string, initial: T): T {
   try {
     const stored = localStorage.getItem(key)
-    if (stored !== null) return JSON.parse(stored) as T
+    if (stored !== null) {
+      const cached = snapshotCache.get(key)
+      if (cached?.raw === stored) return cached.value as T
+      const value = JSON.parse(stored) as T
+      snapshotCache.set(key, { raw: stored, value })
+      return value
+    }
   } catch {}
   return initial
 }
@@ -42,6 +51,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import ProblemForm from './ProblemForm'
 import { deleteProblemAction } from '@/lib/actions/problems'
 import { markAsReviewed } from '@/lib/actions/reviews'
@@ -85,6 +95,10 @@ const SORT_OPTIONS: { label: string; value: SortKey }[] = [
 
 const DIFFICULTY_ORDER: Record<Difficulty, number> = { Easy: 0, Medium: 1, Hard: 2 }
 
+const NO_TOPICS: string[] = []
+
+const ALL_TOPICS = '__all__'
+
 function sortProblems(problems: Problem[], key: SortKey): Problem[] {
   return [...problems].sort((a, b) => {
     switch (key) {
@@ -102,7 +116,7 @@ function sortProblems(problems: Problem[], key: SortKey): Problem[] {
 
 export default function ProblemTable({ problems }: { problems: Problem[] }) {
   const [diffFilter, setDiffFilter] = useLocalStorage<Difficulty | 'All'>('relock:diff', 'All')
-  const [topicFilter, setTopicFilter] = useLocalStorage<string>('relock:topic', 'All')
+  const [topicFilter, setTopicFilter] = useLocalStorage<string[]>('relock:topics', NO_TOPICS)
   // Search query is intentionally NOT persisted — it resets on reload and page navigation.
   const [titleQuery, setTitleQuery] = useState('')
   const [sortKey, setSortKey] = useLocalStorage<SortKey>('relock:sort', 'title_asc')
@@ -125,7 +139,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
   const processed = useMemo(() => {
     let result = problems
     if (diffFilter !== 'All') result = result.filter((p) => p.difficulty === diffFilter)
-    if (topicFilter !== 'All') result = result.filter((p) => p.topics.includes(topicFilter))
+    if (topicFilter.length > 0) result = result.filter((p) => topicFilter.some((t) => p.topics.includes(t)))
     if (titleQuery.trim()) {
       const q = titleQuery.trim().toLowerCase()
       result = result.filter((p) =>
@@ -144,9 +158,21 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
     setPage(1)
   }
 
-  function applyTopicFilter(topic: string) {
-    setTopicFilter(topic)
+  function applyTopicFilter(topics: string[]) {
+    setTopicFilter(topics)
     setPage(1)
+  }
+
+  // "All Topics" is a sentinel item: checked when nothing is selected, and picking it clears the selection.
+  function handleTopicSelect(next: string[]) {
+    if (topicFilter.length > 0 && next.includes(ALL_TOPICS)) applyTopicFilter([])
+    else applyTopicFilter(next.filter((t) => t !== ALL_TOPICS))
+  }
+
+  function toggleTopic(topic: string) {
+    applyTopicFilter(
+      topicFilter.includes(topic) ? topicFilter.filter((t) => t !== topic) : [...topicFilter, topic]
+    )
   }
 
   function applyTitleQuery(query: string) {
@@ -207,34 +233,41 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
         {/* Topic filter */}
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Topic</span>
-          <select
-            value={topicFilter}
-            onChange={(e) => applyTopicFilter(e.target.value)}
-            className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
-              focus:outline-none focus:ring-2 focus:ring-sky-200 cursor-pointer
-              appearance-none pr-6 bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2394a3b8%22%20stroke-width%3D%222%22%3E%3Cpath%20d%3D%22M6%209l6%206%206-6%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_8px_center]"
+          <Select
+            multiple
+            value={topicFilter.length > 0 ? topicFilter : [ALL_TOPICS]}
+            onValueChange={handleTopicSelect}
           >
-            <option value="All">All Topics</option>
-            {allTopics.map((t) => (
-              <option key={t} value={t}>{t}</option>
-            ))}
-          </select>
+            <SelectTrigger className="w-44">
+              <SelectValue>
+                {(value: string[]) =>
+                  value.includes(ALL_TOPICS) ? 'All Topics' : value.length === 1 ? value[0] : `${value.length} topics`
+                }
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_TOPICS} indicator="checkbox">All Topics</SelectItem>
+              <SelectSeparator />
+              {allTopics.map((t) => (
+                <SelectItem key={t} value={t} indicator="checkbox">{t}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Sort */}
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Sort</span>
-          <select
-            value={sortKey}
-            onChange={(e) => applySort(e.target.value as SortKey)}
-            className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
-              focus:outline-none focus:ring-2 focus:ring-sky-200 cursor-pointer
-              appearance-none pr-6 bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2394a3b8%22%20stroke-width%3D%222%22%3E%3Cpath%20d%3D%22M6%209l6%206%206-6%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_8px_center]"
-          >
-            {SORT_OPTIONS.map(({ label, value }) => (
-              <option key={value} value={value}>{label}</option>
-            ))}
-          </select>
+          <Select items={SORT_OPTIONS} value={sortKey} onValueChange={(v) => v && applySort(v)}>
+            <SelectTrigger className="w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SORT_OPTIONS.map(({ label, value }) => (
+                <SelectItem key={value} value={value}>{label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Spacer */}
@@ -436,9 +469,9 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                           {problem.topics.map((t) => (
                             <button
                               key={t}
-                              onClick={() => applyTopicFilter(topicFilter === t ? 'All' : t)}
+                              onClick={() => toggleTopic(t)}
                               className={`text-xs px-2 py-0.5 rounded-full border whitespace-nowrap transition-all duration-150 active:scale-[0.97] cursor-pointer
-                                ${topicFilter === t
+                                ${topicFilter.includes(t)
                                   ? 'bg-sky-100 text-sky-700 border-sky-300'
                                   : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-sky-50 hover:text-sky-600 hover:border-sky-200'
                                 }`}
