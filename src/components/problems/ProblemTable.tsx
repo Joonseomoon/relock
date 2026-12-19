@@ -58,6 +58,7 @@ import { PillTabs } from '@/components/ui/pill-tabs'
 import ProblemForm from './ProblemForm'
 import { deleteProblemAction } from '@/lib/actions/problems'
 import { markAsReviewed, undoReview } from '@/lib/actions/reviews'
+import ProblemCard from './ProblemCard'
 import ProblemRowActions from './ProblemRowActions'
 import type { Difficulty, Problem } from '@/types'
 
@@ -243,25 +244,55 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
     })
   }
 
+  function goToPage(next: number) {
+    setPage(next)
+    window.scrollTo({ top: 0 })
+  }
+
+  function renderActions(problem: Problem) {
+    return (
+      <ProblemRowActions
+        title={problem.title}
+        pending={reviewing?.id === problem.id ? (reviewing.usedHint ? 'hint' : 'plain') : null}
+        disabled={reviewing !== null}
+        onReview={(usedHint) => quickReview(problem, usedHint)}
+        onEdit={() => { setEditTarget(problem); setEditOpen(true) }}
+        onDelete={() => { setDeleteTarget(problem); setDeleteOpen(true) }}
+      />
+    )
+  }
+
+  function flashClass(id: string, restingClass: string) {
+    if (flash?.id !== id) return `duration-150 ${restingClass}`
+    if (flash.phase === 'off') return `duration-700 ${restingClass}`
+    return `duration-150 ${flash.usedHint ? 'bg-amber-50' : 'bg-green-50'}`
+  }
+
   return (
     <div className="space-y-3">
       {/* Unified toolbar */}
       <div className="flex items-center gap-2 flex-wrap">
         {/* Difficulty pills */}
-        <PillTabs options={DIFFICULTY_FILTERS} value={diffFilter} onChange={applyFilter} />
+        <PillTabs
+          options={DIFFICULTY_FILTERS}
+          value={diffFilter}
+          onChange={applyFilter}
+          className="w-full sm:w-auto"
+          buttonClassName="flex-1 sm:flex-none py-2 sm:py-1.5"
+        />
 
         {/* Divider */}
-        <div className="h-5 w-px bg-slate-200 shrink-0" />
+        <div className="hidden lg:block h-5 w-px bg-slate-200 shrink-0" />
 
         {/* Topic filter */}
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Topic</span>
+        <div className="flex w-[calc(50%-4px)] sm:w-auto items-center gap-1.5">
+          <span className="hidden sm:inline text-[11px] font-medium text-slate-400 uppercase tracking-wide">Topic</span>
           <Select
             multiple
             value={topicFilter.length > 0 ? topicFilter : [ALL_TOPICS]}
             onValueChange={handleTopicSelect}
           >
-            <SelectTrigger className="w-44">
+            <SelectTrigger aria-label="Filter by topic" className="w-full min-w-0 sm:w-44 py-2 sm:py-1.5">
               <SelectValue>
                 {(value: string[]) =>
                   value.includes(ALL_TOPICS) ? 'All Topics' : value.length === 1 ? value[0] : `${value.length} topics`
@@ -279,10 +310,10 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
         </div>
 
         {/* Sort */}
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-medium text-slate-400 uppercase tracking-wide">Sort</span>
+        <div className="flex w-[calc(50%-4px)] sm:w-auto items-center gap-1.5">
+          <span className="hidden sm:inline text-[11px] font-medium text-slate-400 uppercase tracking-wide">Sort</span>
           <Select items={SORT_OPTIONS} value={sortKey} onValueChange={(v) => v && applySort(v)}>
-            <SelectTrigger className="w-44">
+            <SelectTrigger aria-label="Sort problems" className="w-full min-w-0 sm:w-44 py-2 sm:py-1.5">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -294,22 +325,22 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
         </div>
 
         {/* Spacer */}
-        <div className="flex-1" />
+        <div className="hidden lg:block flex-1" />
 
         {/* Result count */}
-        <span className="text-xs text-slate-400">
+        <span className="mr-auto lg:mr-0 text-xs text-slate-400">
           {processed.length} result{processed.length !== 1 ? 's' : ''}
         </span>
 
         {/* Divider */}
-        <div className="h-5 w-px bg-slate-200 shrink-0" />
+        <div className="hidden lg:block h-5 w-px bg-slate-200 shrink-0" />
 
         {/* Toggle: topics */}
         <button
           onClick={() => setHideTopics((v) => !v)}
           title={hideTopics ? 'Show topics' : 'Hide topics'}
           aria-label={hideTopics ? 'Show topics' : 'Hide topics'}
-          className={`p-1.5 rounded-lg border transition-all duration-200 active:scale-[0.97] cursor-pointer
+          className={`p-2.5 sm:p-1.5 rounded-lg border transition-all duration-200 active:scale-[0.97] cursor-pointer
             ${hideTopics
               ? 'border-slate-200 text-slate-300 bg-slate-50'
               : 'border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50 bg-white/80'
@@ -326,7 +357,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
           onClick={() => setHideTrickNotes((v) => !v)}
           title={hideTrickNotes ? 'Show trick notes' : 'Hide trick notes'}
           aria-label={hideTrickNotes ? 'Show trick notes' : 'Hide trick notes'}
-          className={`p-1.5 rounded-lg border transition-all duration-200 active:scale-[0.97] cursor-pointer
+          className={`p-2.5 sm:p-1.5 rounded-lg border transition-all duration-200 active:scale-[0.97] cursor-pointer
             ${hideTrickNotes
               ? 'border-slate-200 text-slate-300 bg-slate-50'
               : 'border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50 bg-white/80'
@@ -340,7 +371,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
         {/* Add Problem */}
         <button
           onClick={() => setAddOpen(true)}
-          className="px-3.5 py-1.5 rounded-lg text-xs font-medium text-sky-950
+          className="px-3.5 py-2.5 sm:py-1.5 rounded-lg text-xs font-medium text-sky-950
             bg-sky-300 hover:bg-sky-200
             transition-all duration-200 active:scale-[0.97] cursor-pointer
             shadow-[0_2px_12px_rgba(125,211,252,0.55)]
@@ -361,13 +392,13 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
           value={titleQuery}
           onChange={(e) => applyTitleQuery(e.target.value)}
           placeholder="Search by title or trick note…"
-          className="flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
+          className="min-w-0 flex-1 text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white/80 text-slate-700
             placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-200
             transition-all duration-200 ease-out"
         />
 
         {totalPages > 1 && (
-          <div className="flex items-center gap-1">
+          <div className="hidden lg:flex items-center gap-1">
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={page === 1}
@@ -416,8 +447,53 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
         )}
       </div>
 
-      {/* Table */}
-      <div className="glass-strong rounded-xl overflow-hidden">
+      {/* Cards (below lg) */}
+      <div className="lg:hidden space-y-3">
+        {paginated.length === 0 ? (
+          <p className="glass-strong rounded-xl px-4 py-12 text-center text-sm text-slate-400">
+            {problems.length === 0 ? 'No problems yet — add your first one' : 'No problems match this filter'}
+          </p>
+        ) : (
+          <ul className="grid gap-3 md:grid-cols-2">
+            {paginated.map((problem) => (
+              <ProblemCard
+                key={problem.id}
+                problem={problem}
+                difficultyClassName={difficultyStyles[problem.difficulty]}
+                flashClassName={flashClass(problem.id, 'bg-white/85')}
+                activeTopics={topicFilter}
+                hideTopics={hideTopics}
+                hideTrickNotes={hideTrickNotes}
+                onToggleTopic={toggleTopic}
+                actions={renderActions(problem)}
+              />
+            ))}
+          </ul>
+        )}
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between">
+            <button
+              onClick={() => goToPage(page - 1)}
+              disabled={page === 1}
+              className="px-4 py-2.5 rounded-lg text-xs font-medium border border-slate-200 bg-white/80 text-slate-600 disabled:opacity-30"
+            >
+              ← Prev
+            </button>
+            <span className="text-xs text-slate-400">Page {page} of {totalPages}</span>
+            <button
+              onClick={() => goToPage(page + 1)}
+              disabled={page === totalPages}
+              className="px-4 py-2.5 rounded-lg text-xs font-medium border border-slate-200 bg-white/80 text-slate-600 disabled:opacity-30"
+            >
+              Next →
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Table (lg and up) */}
+      <div className="hidden lg:block glass-strong rounded-xl overflow-hidden">
         <div>
           <table className="w-full table-fixed text-sm">
             <colgroup>
@@ -538,14 +614,7 @@ export default function ProblemTable({ problems }: { problems: Problem[] }) {
                     </td>
 
                     <td className="px-4 py-3">
-                      <ProblemRowActions
-                        title={problem.title}
-                        pending={reviewing?.id === problem.id ? (reviewing.usedHint ? 'hint' : 'plain') : null}
-                        disabled={reviewing !== null}
-                        onReview={(usedHint) => quickReview(problem, usedHint)}
-                        onEdit={() => { setEditTarget(problem); setEditOpen(true) }}
-                        onDelete={() => { setDeleteTarget(problem); setDeleteOpen(true) }}
-                      />
+                      {renderActions(problem)}
                     </td>
                   </tr>
                 ))

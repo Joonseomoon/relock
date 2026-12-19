@@ -13,11 +13,11 @@ interface Props {
   onDelete: () => void
 }
 
-const segmentClass = `flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500
+const segmentClass = `flex items-center gap-1 px-3 py-2 text-xs lg:px-2 lg:py-1 lg:text-[11px] font-medium text-slate-500
   transition-colors duration-150 cursor-pointer outline-none
   focus-visible:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50`
 
-const menuItemClass = `flex items-center gap-2 px-2 py-1.5 rounded-md text-xs cursor-pointer select-none outline-none
+const menuItemClass = `flex items-center gap-2 px-2 py-2.5 lg:py-1.5 rounded-md text-xs cursor-pointer select-none outline-none
   transition-colors duration-100`
 
 export default function ProblemRowActions({ title, pending, disabled, onReview, onEdit, onDelete }: Props) {
@@ -55,7 +55,7 @@ export default function ProblemRowActions({ title, pending, disabled, onReview, 
       <Menu.Root>
         <Menu.Trigger
           aria-label={`More actions for ${title}`}
-          className="flex h-[26px] w-[26px] items-center justify-center rounded-lg text-slate-400 outline-none cursor-pointer
+          className="flex h-9 w-9 lg:h-[26px] lg:w-[26px] items-center justify-center rounded-lg text-slate-400 outline-none cursor-pointer
             transition-colors duration-150 hover:bg-slate-100 hover:text-slate-700
             focus-visible:ring-2 focus-visible:ring-sky-200 data-[popup-open]:bg-slate-100 data-[popup-open]:text-slate-700"
         >

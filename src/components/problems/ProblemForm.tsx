@@ -6,7 +6,7 @@ import { createProblemAction, updateProblemAction } from '@/lib/actions/problems
 import { PillTabs, type PillTabOption } from '@/components/ui/pill-tabs'
 import type { Difficulty, Problem } from '@/types'
 
-const primaryButtonClass = `px-4 py-2 rounded-lg text-sm font-medium text-sky-950
+const primaryButtonClass = `px-3 sm:px-4 py-2.5 sm:py-2 whitespace-nowrap rounded-lg text-sm font-medium text-sky-950
   bg-sky-300 hover:bg-sky-200
   disabled:opacity-50 disabled:cursor-not-allowed
   transition-all duration-200 active:scale-[0.97] cursor-pointer
@@ -38,7 +38,7 @@ function SolvedButtons({ onSubmit }: { onSubmit: (formData: FormData, usedHint: 
         type="submit"
         disabled={pending}
         formAction={submitWith(true)}
-        className="px-4 py-2 rounded-lg text-sm font-medium text-amber-700
+        className="px-3 sm:px-4 py-2.5 sm:py-2 whitespace-nowrap rounded-lg text-sm font-medium text-amber-700
           bg-amber-100 hover:bg-amber-200 border border-amber-200
           disabled:opacity-50 disabled:cursor-not-allowed
           transition-all duration-200 active:scale-[0.97] cursor-pointer"
@@ -120,10 +120,10 @@ export default function ProblemForm({ problem, onClose }: Props) {
   }
 
   return (
-    <form action={(formData) => handleSubmit(formData)} className="space-y-4 max-h-[80vh] overflow-y-auto px-1">
+    <form action={(formData) => handleSubmit(formData)} className="space-y-4 max-h-[calc(100dvh-8rem)] sm:max-h-[80vh] overflow-y-auto px-1">
 
       {/* Row 1: Title + Difficulty */}
-      <div className="grid grid-cols-[1fr_200px] gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-[1fr_200px] gap-4 sm:gap-3">
         <div>
           <label htmlFor="title" className={labelClass}>Title *</label>
           <input
@@ -177,7 +177,7 @@ export default function ProblemForm({ problem, onClose }: Props) {
                 key={topic}
                 type="button"
                 onClick={() => toggleTopic(topic)}
-                className={`px-2.5 py-0.5 rounded-full text-xs font-medium border transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap
+                className={`px-2.5 py-1 sm:py-0.5 rounded-full text-xs font-medium border transition-all duration-150 active:scale-[0.97] cursor-pointer whitespace-nowrap
                   ${active
                     ? 'bg-sky-100 text-sky-700 border-sky-300'
                     : 'bg-white text-slate-500 border-slate-200 hover:border-slate-300 hover:text-slate-700'
@@ -204,11 +204,11 @@ export default function ProblemForm({ problem, onClose }: Props) {
       </div>
 
       {/* Footer */}
-      <div className="flex justify-end gap-2 pt-1 sticky bottom-0 bg-white/95 backdrop-blur-sm pb-1">
+      <div className="flex flex-wrap justify-end gap-2 pt-1 sticky bottom-0 bg-white/95 backdrop-blur-sm pb-1">
         <button
           type="button"
           onClick={onClose}
-          className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600
+          className="px-3 sm:px-4 py-2.5 sm:py-2 whitespace-nowrap rounded-lg text-sm font-medium text-slate-600
             hover:text-slate-900 hover:bg-slate-100
             border border-slate-200
             transition-all duration-200 active:scale-[0.97] cursor-pointer"
