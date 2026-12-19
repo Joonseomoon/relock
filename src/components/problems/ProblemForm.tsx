@@ -5,20 +5,45 @@ import { useFormStatus } from 'react-dom'
 import { createProblemAction, updateProblemAction } from '@/lib/actions/problems'
 import type { Problem } from '@/types'
 
-function SubmitButton({ isEdit }: { isEdit: boolean }) {
+const primaryButtonClass = `px-4 py-2 rounded-lg text-sm font-medium text-sky-950
+  bg-sky-300 hover:bg-sky-200
+  disabled:opacity-50 disabled:cursor-not-allowed
+  transition-all duration-200 active:scale-[0.97] cursor-pointer
+  shadow-[0_2px_12px_rgba(125,211,252,0.55)]`
+
+function SaveButton() {
   const { pending } = useFormStatus()
   return (
-    <button
-      type="submit"
-      disabled={pending}
-      className="px-4 py-2 rounded-lg text-sm font-medium text-sky-950
-        bg-sky-300 hover:bg-sky-200
-        disabled:opacity-50 disabled:cursor-not-allowed
-        transition-all duration-200 active:scale-[0.97] cursor-pointer
-        shadow-[0_2px_12px_rgba(125,211,252,0.55)]"
-    >
-      {pending ? 'Saving…' : isEdit ? 'Save changes' : 'Add problem'}
+    <button type="submit" disabled={pending} className={primaryButtonClass}>
+      {pending ? 'Saving…' : 'Save changes'}
     </button>
+  )
+}
+
+function SolvedButtons({ onSubmit }: { onSubmit: (formData: FormData, usedHint: boolean) => Promise<void> }) {
+  const { pending } = useFormStatus()
+  return (
+    <>
+      <button
+        type="submit"
+        disabled={pending}
+        formAction={(formData) => onSubmit(formData, true)}
+        className="px-4 py-2 rounded-lg text-sm font-medium text-amber-700
+          bg-amber-50 hover:bg-amber-100 border border-amber-200
+          disabled:opacity-50 disabled:cursor-not-allowed
+          transition-all duration-200 active:scale-[0.97] cursor-pointer"
+      >
+        Solved with hint
+      </button>
+      <button
+        type="submit"
+        disabled={pending}
+        formAction={(formData) => onSubmit(formData, false)}
+        className={primaryButtonClass}
+      >
+        {pending ? 'Saving…' : 'Solved'}
+      </button>
+    </>
   )
 }
 
@@ -74,20 +99,20 @@ export default function ProblemForm({ problem, onClose }: Props) {
     )
   }
 
-  async function handleSubmit(formData: FormData) {
+  async function handleSubmit(formData: FormData, usedHint = false) {
     if (submittingRef.current) return
     submittingRef.current = true
     selectedTopics.forEach((t) => formData.append('topics', t))
     if (problem) {
       await updateProblemAction(problem.id, formData)
     } else {
-      await createProblemAction(formData)
+      await createProblemAction(formData, usedHint)
     }
     onClose()
   }
 
   return (
-    <form action={handleSubmit} className="space-y-4 max-h-[80vh] overflow-y-auto px-1">
+    <form action={(formData) => handleSubmit(formData)} className="space-y-4 max-h-[80vh] overflow-y-auto px-1">
 
       {/* Row 1: Title + Difficulty */}
       <div className="grid grid-cols-[1fr_200px] gap-3">
@@ -121,51 +146,17 @@ export default function ProblemForm({ problem, onClose }: Props) {
         </div>
       </div>
 
-      {/* Row 2: URL + Last Reviewed + Solves + Hint Solves */}
-      <div className="grid grid-cols-[1fr_140px_60px_60px] gap-3">
-        <div>
-          <label htmlFor="leetcode_url" className={labelClass}>LeetCode URL</label>
-          <input
-            id="leetcode_url"
-            name="leetcode_url"
-            type="url"
-            defaultValue={problem?.leetcode_url ?? ''}
-            placeholder="https://leetcode.com/problems/..."
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="last_solved_at" className={labelClass}>Last Reviewed</label>
-          <input
-            id="last_solved_at"
-            name="last_solved_at"
-            type="date"
-            defaultValue={problem?.last_solved_at ?? ''}
-            className={`${inputClass} [color-scheme:light]`}
-          />
-        </div>
-        <div>
-          <label htmlFor="solve_count" className={labelClass}>Solves</label>
-          <input
-            id="solve_count"
-            name="solve_count"
-            type="number"
-            min={1}
-            defaultValue={problem?.solve_count ?? 1}
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="hint_count" className={labelClass}>Hints</label>
-          <input
-            id="hint_count"
-            name="hint_count"
-            type="number"
-            min={0}
-            defaultValue={problem?.hint_count ?? 0}
-            className={inputClass}
-          />
-        </div>
+      {/* Row 2: URL */}
+      <div>
+        <label htmlFor="leetcode_url" className={labelClass}>LeetCode URL</label>
+        <input
+          id="leetcode_url"
+          name="leetcode_url"
+          type="url"
+          defaultValue={problem?.leetcode_url ?? ''}
+          placeholder="https://leetcode.com/problems/..."
+          className={inputClass}
+        />
       </div>
 
       {/* Row 4: Topics */}
@@ -222,7 +213,7 @@ export default function ProblemForm({ problem, onClose }: Props) {
         >
           Cancel
         </button>
-        <SubmitButton isEdit={!!problem} />
+        {problem ? <SaveButton /> : <SolvedButtons onSubmit={handleSubmit} />}
       </div>
     </form>
   )

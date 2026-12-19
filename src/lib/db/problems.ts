@@ -14,9 +14,10 @@ export async function getProblems(supabase: SupabaseClient): Promise<Problem[]> 
 export async function createProblem(
   supabase: SupabaseClient,
   data: Omit<Problem, 'id' | 'created_at'>
-) {
-  const { error } = await supabase.from('problems').insert(data)
+): Promise<string> {
+  const { data: row, error } = await supabase.from('problems').insert(data).select('id').single()
   if (error) throw error
+  return row.id
 }
 
 export async function updateProblem(
