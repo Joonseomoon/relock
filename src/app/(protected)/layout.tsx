@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import SignOutButton from '@/components/auth/SignOutButton'
 import { Toaster } from '@/components/ui/sonner'
+import TimezoneSync from '@/components/TimezoneSync'
 
 export default async function ProtectedLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()
@@ -47,6 +48,7 @@ export default async function ProtectedLayout({ children }: { children: React.Re
         {children}
       </main>
       <Toaster />
+      <TimezoneSync />
     </div>
   )
 }

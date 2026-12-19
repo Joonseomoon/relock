@@ -1,10 +1,16 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ReviewLog } from '@/types'
 
-export async function insertReviewLog(supabase: SupabaseClient, problemId: string, userId: string, usedHint: boolean): Promise<string> {
+export async function insertReviewLog(
+  supabase: SupabaseClient,
+  problemId: string,
+  userId: string,
+  usedHint: boolean,
+  reviewedAt: string
+): Promise<string> {
   const { data, error } = await supabase
     .from('review_logs')
-    .insert({ problem_id: problemId, user_id: userId, used_hint: usedHint })
+    .insert({ problem_id: problemId, user_id: userId, used_hint: usedHint, reviewed_at: reviewedAt })
     .select('id')
     .single()
   if (error) throw error

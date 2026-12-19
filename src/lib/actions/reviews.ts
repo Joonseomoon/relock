@@ -4,13 +4,15 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { decrementSolveCount, incrementSolveCount } from '@/lib/db/problems'
 import { deleteReviewLog, getLatestReviewDate, insertReviewLog } from '@/lib/db/reviews'
+import { getToday } from '@/lib/today'
 
 export async function markAsReviewed(problemId: string, usedHint: boolean) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) throw new Error('Unauthenticated')
-  const previousLastSolvedAt = await incrementSolveCount(supabase, problemId, usedHint)
-  const logId = await insertReviewLog(supabase, problemId, user.id, usedHint)
+  const today = await getToday()
+  const previousLastSolvedAt = await incrementSolveCount(supabase, problemId, usedHint, today)
+  const logId = await insertReviewLog(supabase, problemId, user.id, usedHint, today)
   revalidatePath('/')
   revalidatePath('/problems')
   return { logId, previousLastSolvedAt }
